@@ -10,4 +10,5 @@ target_include_directories(TurtleSerializer PUBLIC
 
 target_link_libraries(TurtleSerializer PRIVATE
 	hashtable
+	CIriHelper
 )
