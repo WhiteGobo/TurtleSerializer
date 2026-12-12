@@ -314,7 +314,7 @@ static void fprintf_term_as_rdf(FILE *f, Term* x){
 }
 
 static void fprintf_subnode(FILE* f, TurtleSerializer* ser, Term* node, size_t n_inset);
-static int print_properties(FILE*f, PropertyList* properties, TurtleSerializer* serializer);
+static int print_properties(FILE* f, PropertyList* properties, TurtleSerializer* serializer, const char* end);
 static bool serialize_base_node(Term* key, Value_s2po* val, SerializeData* data){
 	int err;
 	TurtleSerializer* serializer = data->serializer;
@@ -342,7 +342,7 @@ static bool serialize_base_node(Term* key, Value_s2po* val, SerializeData* data)
 	} else {
 		return true; //skip not objects
 	}
-	err = print_properties(f, val->properties, serializer);
+	err = print_properties(f, val->properties, serializer, ".");
 	if(err != 0){
 		data->err = err;
 		return false;
@@ -351,7 +351,7 @@ static bool serialize_base_node(Term* key, Value_s2po* val, SerializeData* data)
 	return true;
 }
 
-static int print_properties(FILE*f, PropertyList* properties, TurtleSerializer* serializer){
+static int print_properties(FILE*f, PropertyList* properties, TurtleSerializer* serializer, const char* end){
 	for(PropertyList* x=properties; x!= NULL; x=x->rest){
 		size_t pi = x->property_index;
 		size_t oi = x->object_index;
@@ -366,10 +366,10 @@ static int print_properties(FILE*f, PropertyList* properties, TurtleSerializer* 
 			fprintf_term_as_rdf(f, obj);
 		}
 		fprintf(f, "%s", serializer->space);
-		if(x->rest == NULL){
-			fprintf(f, ".");
-		} else {
+		if(x->rest != NULL){
 			fprintf(f, ";");
+		} else if (end != NULL){
+			fprintf(f, "%s", end);
 		}
 		if(x->rest != NULL){
 			fprintf(f, "%s", serializer->nextline);
@@ -385,9 +385,8 @@ static void fprintf_subnode(FILE* f, TurtleSerializer* ser, Term* node, size_t n
 		fprintf_term_as_rdf(f, node);
 	} else {
 		fprintf(f, "[");
-		err = print_properties(f, val->properties, ser);
+		err = print_properties(f, val->properties, ser, "]");
 		//TODO ignore err?
-		fprintf(f, "]");
 	}
 }
 
