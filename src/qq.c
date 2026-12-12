@@ -12,17 +12,6 @@
 
 typedef bool (*ht_iterate_t) (void* key, void* value, void* user);
 
-typedef struct s_Term {
-	size_t type; //TERMTYPE
-	char* value;
-	char* suffix;
-} Term;
-typedef struct s_TermConst {
-	size_t type; //TERMTYPE
-	const char* value;
-	const char* suffix;
-} TermConst;
-
 typedef struct s_PropertyList {
 	size_t property_index;
 	size_t object_index;
@@ -44,21 +33,20 @@ typedef struct s_SerializeData{
 typedef struct s_TurtleSerializer {
 	//subject to property object pair (only indices)
 	HashTable s2po;
-	Term* termlist;
-	size_t termlist_len;
-	size_t next_index;
+	TermList* termlist;
 	char* nextline;
 	char* inset;
 	char* space;
+	size_t index_rdf_type;
+	size_t index_rdf_rest;
+	size_t index_rdf_nil;
 } TurtleSerializer;
-
-static void release_Term(Term*);
-static bool TurtleSerializer_resize_termlist(TurtleSerializer*);
 
 static Value_s2po* TurtleSerializer_get_node_data(TurtleSerializer* x, uint8_t nodetype, const char* nodevalue, const char* nodesuffix);
 
 static size_t hash_term(Term*, size_t);
 static int compare_term(Term*, Term*, size_t);
+static void fprintf_typedliteral(FILE* f, const char* value, const char* suffix);
 
 static PropertyList* PropertyList_insert(PropertyList* oldlist, size_t pred_index, size_t obj_index);
 static int write_term(Term* x, uint8_t nodetype, const char* nodevalue, const char* nodesuffix);
@@ -70,9 +58,7 @@ TurtleSerializer* TurtleSerializer_new(){
 		fprintf(stderr, "CRITICAL ERROR malloc failed\n");
 		return NULL;
 	}
-	ret->next_index = 0;
-	ret->termlist_len = STARTSIZE;
-	ret->termlist = malloc(sizeof(Term) * STARTSIZE);
+	ret->termlist = TermList_new_unsafe();
 	if(ret->termlist == NULL){
 		free(ret);
 		fprintf(stderr, "CRITICAL ERROR malloc failed\n");
@@ -189,24 +175,11 @@ static PropertyList* PropertyList_insert(PropertyList* oldlist, size_t pred_inde
 }
 
 
-static bool TurtleSerializer_resize_termlist(TurtleSerializer* x){
-	if(x == NULL) return false;
-	size_t new_size = x->termlist_len * SIZEFACTOR + 1;
-	Term* newlist = malloc(sizeof(Term) * new_size);
-	if(newlist == NULL){
-		return false;
-	}
-	memcpy(newlist, x->termlist, sizeof(Term) * x->termlist_len);
-	free(x->termlist);
-	x->termlist = newlist;
-	x->termlist_len = new_size;
-	return true;
-}
-
 
 static Value_s2po* TurtleSerializer_get_node_data(TurtleSerializer* x, uint8_t nodetype, const char* nodevalue, const char* nodesuffix)
 {
 	int err;
+	int index;
 	if(x == NULL || nodevalue == NULL) return NULL;
 	Value_s2po* val;
 	Value_s2po tmpval = {
@@ -214,24 +187,19 @@ static Value_s2po* TurtleSerializer_get_node_data(TurtleSerializer* x, uint8_t n
 		.number_in_edges = 0,
 	};
 	Term *newterm;
-	TermConst tmpkey = {
+	Term tmpkey = {
 		.type = nodetype,
 		.value = nodevalue,
 		.suffix = nodesuffix,
 	};
 	val = ht_lookup(&(x->s2po), &tmpkey);
 	if(val == NULL){
-		if(x->termlist_len <= x->next_index){
-			if(!TurtleSerializer_resize_termlist(x)){
-				return NULL;
-			}
-		}
-		tmpval.index = x->next_index;
-		newterm = &x->termlist[x->next_index];
-		x->next_index++;
-		if(0 != write_term(newterm, nodetype, nodevalue, nodesuffix)){
+		index = TermList_add(x->termlist, nodetype, nodevalue, nodesuffix);
+		if(index < 0){
 			return NULL;
 		}
+		tmpval.index = index;
+		newterm = TermList_get(x->termlist, index);
 
 		err = ht_insert(&(x->s2po), newterm, &tmpval);
 		if(err != 0){
@@ -289,6 +257,17 @@ static void fprintf_iri(FILE *f, const char* iri){
 	fprintf(f, "<%s>", iri);
 }
 
+static void fprintf_typedliteral(FILE* f, const char* value, const char* suffix)
+{
+	if(suffix == NULL){
+		fprintf(f, "\"%s\"", value);
+		return;
+	}
+	//if (0 == strcmp("http://www.w3.org/2001/XMLSchema#integer")){
+	//}
+	fprintf(f, "\"%s\"^^", value);
+	fprintf_iri(f, suffix);
+}
 
 static void fprintf_term_as_rdf(FILE *f, Term* x){
 	switch(x->type){
@@ -299,12 +278,7 @@ static void fprintf_term_as_rdf(FILE *f, Term* x){
 			fprintf(f, "_:%s", x->value);
 			return;
 		case TYPEDLITERAL:
-			if(x->suffix == NULL){
-				fprintf(f, "\"%s\"", x->value);
-			} else {
-				fprintf(f, "\"%s\"^^", x->value);
-				fprintf_iri(f, x->suffix);
-			}
+			fprintf_typedliteral(f, x->value, x->suffix);
 			return;
 		case LANGLITERAL:
 			fprintf(f, "\"%s\"@", x->value);
@@ -357,10 +331,10 @@ static int print_properties(FILE*f, PropertyList* properties, TurtleSerializer* 
 	for(PropertyList* x=properties; x!= NULL; x=x->rest){
 		size_t pi = x->property_index;
 		size_t oi = x->object_index;
-		Term prop = serializer->termlist[pi];
-		Term *obj = &serializer->termlist[oi];
+		Term *prop = TermList_get(serializer->termlist, pi);
+		Term *obj = TermList_get(serializer->termlist, oi);
 		fprintf(f, "%s", serializer->space);
-		fprintf_iri(f, prop.value);
+		fprintf_iri(f, prop->value);
 		fprintf(f, "%s", serializer->space);
 		if(obj->type == BNODE){
 			fprintf_subnode(f, serializer, obj, 1);
@@ -409,22 +383,12 @@ char* TurtleSerializer_serialize(TurtleSerializer* x){
 }
 
 
-
-
 void free_TurtleSerializer(TurtleSerializer* x){
 	if(x == NULL) return;
 	ht_destroy(&(x->s2po));
 	free(x->nextline);
 	free(x->inset);
 	free(x->space);
-	for(size_t i=0; i<x->next_index; i++){
-		release_Term(&x->termlist[i]);
-	}
-	free(x->termlist);
+	free_TermList(x->termlist);
 	free(x);
-}
-
-static void release_Term(Term* x){
-	free(x->value);
-	free(x->suffix);
 }
