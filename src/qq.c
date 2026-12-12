@@ -50,7 +50,6 @@ typedef struct s_TurtleSerializer {
 	char* space;
 } TurtleSerializer;
 
-static Term write_term(TERMTYPE, const char* value, const char* suffix);
 static void release_term(Term*);
 static bool TurtleSerializer_resize_termlist(TurtleSerializer*);
 
@@ -60,6 +59,7 @@ static size_t hash_term(Term*, size_t);
 static int compare_term(Term*, Term*, size_t);
 
 static PropertyList* PropertyList_insert(PropertyList* oldlist, size_t pred_index, size_t obj_index);
+static int write_term(Term* x, uint8_t nodetype, const char* nodevalue, const char* nodesuffix);
 
 
 TurtleSerializer* TurtleSerializer_new(){
@@ -227,14 +227,8 @@ static Value_s2po* TurtleSerializer_get_node_data(TurtleSerializer* x, uint8_t n
 		tmpval.index = x->next_index;
 		newterm = &x->termlist[x->next_index];
 		x->next_index++;
-		newterm->type = nodetype;
-		newterm->value = malloc(strlen(nodevalue) + 1);
-		strcpy(newterm->value, nodevalue);
-		if(nodesuffix != NULL){
-			newterm->suffix = nodesuffix;
-			strcpy(newterm->suffix, nodesuffix);
-		} else {
-			newterm->suffix = NULL;
+		if(0 != write_term(newterm, nodetype, nodevalue, nodesuffix)){
+			return NULL;
 		}
 
 		err = ht_insert(&(x->s2po), newterm, &tmpval);
@@ -250,6 +244,27 @@ static Value_s2po* TurtleSerializer_get_node_data(TurtleSerializer* x, uint8_t n
 		}
 	}
 	return val;
+}
+
+static int write_term(Term* newterm, uint8_t nodetype, const char* nodevalue, const char* nodesuffix)
+{
+	newterm->type = nodetype;
+	newterm->value = malloc(strlen(nodevalue) + 1);
+	strcpy(newterm->value, nodevalue);
+	switch(nodetype){
+		case URI:
+		case BNODE:
+			newterm->suffix = NULL;
+			break;
+		default:
+			if(nodesuffix != NULL){
+				newterm->suffix = malloc(strlen(nodesuffix)+1);
+				strcpy(newterm->suffix, nodesuffix);
+			} else {
+				newterm->suffix = NULL;
+			}
+	}
+	return 0;
 }
 
 
@@ -398,5 +413,9 @@ char* TurtleSerializer_serialize(TurtleSerializer* x){
 void free_TurtleSerializer(TurtleSerializer* x){
 	if(x == NULL) return;
 	ht_destroy(&(x->s2po));
+	free(x->nextline);
+	free(x->inset);
+	free(x->space);
+	free(x->termlist);
 	free(x);
 }

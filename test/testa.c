@@ -27,6 +27,7 @@ int main(int argc, char *argv[]){
 		exit(EXIT_FAILURE);
 	}
 	fprintf(stderr, "output was:\n%s\n", output);
+	free(output);
 	exit(EXIT_SUCCESS);
 }
 
