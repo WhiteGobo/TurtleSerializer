@@ -2,8 +2,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "TurtleSerializer.h"
+#include <CIriHelper_TermMap.h>
 #include <hashtable.h>
+
+#include "TurtleSerializer.h"
 
 #define STARTSIZE 256
 #define SIZEFACTOR 1.5
