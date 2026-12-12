@@ -1,0 +1,119 @@
+#include <stdlib.h>
+#include <stdio.h>
+#include <getopt.h>
+#include <regex.h>
+
+#include "TurtleSerializer.h"
+#include <CInterfaceOxTTL.h>
+//#include <NQuadsRDF.h>
+
+static char *premisefile = NULL;
+static char *conclusionfile = NULL;
+
+static int parse_args(int argc, char *argv[]);
+char* serialize_premise();
+static char* load_input_into_memory(const char* filepath);
+
+int main(int argc, char *argv[]){
+	int err;
+	char* output;
+	err = parse_args(argc, argv);
+	if (err != 0){
+		exit(EXIT_FAILURE);
+	}
+	output = serialize_premise();
+	if(output == NULL){
+		fprintf(stderr, "No output produced\n");
+		exit(EXIT_FAILURE);
+	}
+	fprintf(stderr, "output was:\n%s\n", output);
+	exit(EXIT_SUCCESS);
+}
+
+
+char* serialize_premise(){
+	int err;
+	char* ret;
+	TTLConfig* config = NULL;
+	TurtleSerializer* ser = TurtleSerializer_new();
+	if(ser == NULL){
+		fprintf(stderr, "TurtleSerializer_new failed\n");
+		return NULL;
+	}
+	//int TurtleSerializer_add_prefix(TurtleSerializer*, const char* label, const char* iri);
+	char* input = load_input_into_memory(premisefile);
+	if (input == NULL){
+		return NULL;
+	}
+	err = parse_ttl(input, (TripleHandler*) TurtleSerializer_add, ser, config);
+	free(input);
+	if(err != 0){
+		free_TurtleSerializer(ser);
+		fprintf(stderr, "Parsing returned error\n");
+		return NULL;
+	}
+	ret = TurtleSerializer_serialize(ser);
+	free_TurtleSerializer(ser);
+	if(ret == NULL){
+		fprintf(stderr, "TurtleSerializer_serialize returned NULL\n");
+	}
+	return ret;
+}
+
+static struct option parse_options[] = {
+	{"premise", required_argument, NULL, 'i'},
+	{"conclusion", required_argument, NULL, 'o'},
+        {NULL, 0, NULL, 0}
+};
+
+static int parse_args(int argc, char *argv[]){
+	int err = 0;
+	int c = 0;
+	int option_index;
+	while(c != -1){
+		c = getopt_long(argc, argv, "",
+				parse_options, &option_index);
+		switch(c){
+			case -1: //end of arguments
+				break;
+			case 'i':
+				premisefile = optarg;
+				break;
+			case 'o':
+				conclusionfile = optarg;
+				break;
+			default:
+				fprintf(stderr, "unrecognized argument\n");
+				err = 1;
+				break;
+		}
+	}
+	if (premisefile == NULL){
+		fprintf(stderr, "no premisepath given\n");
+		err = 1;
+	}
+	//if (conclusionfile == NULL){
+	//	fprintf(stderr, "no conclusionpath given\n");
+	//	err = 1;
+	//}
+	return err;
+}
+
+
+static char* load_input_into_memory(const char* filepath){
+	char *ret;
+	long fsize;
+	FILE *f = fopen(filepath, "rb");
+	if (f == NULL){
+		fprintf(stderr, "Failed to open file %s\n", filepath);
+		return NULL;
+	}
+	fseek(f, 0, SEEK_END);
+	fsize = ftell(f);
+	rewind(f);
+	ret = malloc(fsize + 1);
+	fread(ret, fsize, 1, f);
+	ret[fsize] = 0;
+	fclose(f);
+	return ret;
+}

@@ -1,0 +1,7 @@
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+
+<http://example.com/person> foaf:knows _:1 .
+<http://example.com/person> foaf:knows _:1 .
+
+_:1 a foaf:Person .
+
