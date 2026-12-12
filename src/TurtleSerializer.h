@@ -20,7 +20,7 @@ extern "C" {
 #endif
 
 TurtleSerializer* TurtleSerializer_new();
-int TurtleSerializer_add_prefix(TurtleSerializer*, const char* label, const char* iri);
+int TurtleSerializer_set_prefix(TurtleSerializer*, const char* label, const char* iri);
 int8_t TurtleSerializer_add(const char* subject, uint8_t subject_type,
                 const char* predicate,
                 const char* object, const char* object_suffix,

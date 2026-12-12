@@ -41,7 +41,7 @@ char* serialize_premise(){
 		fprintf(stderr, "TurtleSerializer_new failed\n");
 		return NULL;
 	}
-	//int TurtleSerializer_add_prefix(TurtleSerializer*, const char* label, const char* iri);
+	//int TurtleSerializer_set_prefix(TurtleSerializer*, const char* label, const char* iri);
 	char* input = load_input_into_memory(premisefile);
 	if (input == NULL){
 		return NULL;

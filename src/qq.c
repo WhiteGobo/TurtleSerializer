@@ -50,7 +50,7 @@ typedef struct s_TurtleSerializer {
 	char* space;
 } TurtleSerializer;
 
-static void release_term(Term*);
+static void release_Term(Term*);
 static bool TurtleSerializer_resize_termlist(TurtleSerializer*);
 
 static Value_s2po* TurtleSerializer_get_node_data(TurtleSerializer* x, uint8_t nodetype, const char* nodevalue, const char* nodesuffix);
@@ -145,7 +145,7 @@ static int compare_term(Term* x, Term* y, size_t){
 
 
 
-int TurtleSerializer_add_prefix(TurtleSerializer*, const char* label, const char* iri)
+int TurtleSerializer_set_prefix(TurtleSerializer*, const char* label, const char* iri)
 {
 	fprintf(stderr, "TurtleSerializer_add_prefix not implemented\n");
 	return 1;
@@ -415,6 +415,14 @@ void free_TurtleSerializer(TurtleSerializer* x){
 	free(x->nextline);
 	free(x->inset);
 	free(x->space);
+	for(size_t i=0; i<x->next_index; i++){
+		release_Term(&x->termlist[i]);
+	}
 	free(x->termlist);
 	free(x);
+}
+
+static void release_Term(Term* x){
+	free(x->value);
+	free(x->suffix);
 }
