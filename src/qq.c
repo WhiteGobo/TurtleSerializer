@@ -20,9 +20,14 @@ typedef struct s_PropertyList {
 
 typedef struct s_Value_s2po {
 	size_t index;
-	PropertyList* properties;
+	HashTable properties;
 	size_t number_in_edges;
 } Value_s2po;
+
+typedef struct s_IndexList {
+	size_t first;
+	struct s_IndexList* rest;
+} IndexList;
 
 typedef struct s_SerializeData{
 	TurtleSerializer* serializer;
@@ -50,6 +55,10 @@ static void fprintf_typedliteral(FILE* f, const char* value, const char* suffix)
 
 static PropertyList* PropertyList_insert(PropertyList* oldlist, size_t pred_index, size_t obj_index);
 static int write_term(Term* x, uint8_t nodetype, const char* nodevalue, const char* nodesuffix);
+static int add_property(Value_s2po* subj_data, size_t pred_index, size_t obj_index);
+
+static int write_Value_s2po(Value_s2po*, size_t index);
+static int print_properties(FILE*f, Value_s2po* data, TurtleSerializer* serializer, const char* end);
 
 
 TurtleSerializer* TurtleSerializer_new(){
@@ -147,34 +156,70 @@ int8_t TurtleSerializer_add(const char* subject, uint8_t subject_type,
                 const char* graph_id, uint8_t graph_type,
                 TurtleSerializer* x)
 {
+	int err;
 	Value_s2po* subj_data, *pred_data, *obj_data;
 	subj_data = TurtleSerializer_get_node_data(x, subject_type, subject, NULL);
 	pred_data = TurtleSerializer_get_node_data(x, URI, predicate, NULL);
 	obj_data = TurtleSerializer_get_node_data(x, object_type, object, object_suffix);
 	if(subj_data == NULL || pred_data == NULL || obj_data == NULL) {
+		fprintf(stderr, "ERROR get_node_data failed\n");
 		return 1;
 	}
-	subj_data->properties = PropertyList_insert(subj_data->properties, pred_data->index, obj_data->index);
-	obj_data->number_in_edges++;
-	if(subj_data->properties == NULL){
-		return 1;
+	switch(add_property(subj_data, pred_data->index, obj_data->index)){
+		case 0:
+			obj_data->number_in_edges++;
+		case -1: //re-added, no new edge
+			return 0;
+		case 1:
+		default:
+			fprintf(stderr, "ERROR add_property\n");
+			return 1;
+	}
+}
+
+
+static int add_property(Value_s2po* subj_data, size_t pred_index, size_t obj_index)
+{
+	int err;
+	const int nullval = 0;
+	HashTable new_indexset;
+	HashTable* old_indexset;
+	old_indexset = ht_lookup(&subj_data->properties, &pred_index);
+	if(old_indexset != NULL){
+		switch(ht_insert(old_indexset, &obj_index, &nullval)){
+			case HT_UPDATED:
+				return -1;
+			case HT_INSERTED:
+				return 0;
+			case HT_ERROR:
+				return 1;
+		}
 	} else {
-		return 0;
+		if(0 != ht_setup(&new_indexset, sizeof(size_t), 0, 5)){
+			return 1;
+		}
+		if(0 != ht_insert(&new_indexset, &obj_index, &nullval)){
+			ht_destroy(&new_indexset);
+			return 1;
+		}
+		if(0 != ht_insert(&subj_data->properties, &pred_index,
+				       			&new_indexset))
+		{
+			ht_destroy(&new_indexset);
+			return 1;
+		}
 	}
+	return 0;
 }
 
-static PropertyList* PropertyList_insert(PropertyList* oldlist, size_t pred_index, size_t obj_index){
-	PropertyList *new = malloc(sizeof(PropertyList));
-	if(new == NULL){
-		return NULL;
-	}
-	new->property_index = pred_index;
-	new->object_index = obj_index;
-	new->rest = oldlist;
-	return new;
+static int write_Value_s2po(Value_s2po* new, size_t index){
+	int err;
+	new->number_in_edges = 0;
+	new->index = index;
+	err = ht_setup(&new->properties, sizeof(size_t), sizeof(HashTable), 5);
+	//if(err != 0) return 1;
+	return err;
 }
-
-
 
 static Value_s2po* TurtleSerializer_get_node_data(TurtleSerializer* x, uint8_t nodetype, const char* nodevalue, const char* nodesuffix)
 {
@@ -182,10 +227,7 @@ static Value_s2po* TurtleSerializer_get_node_data(TurtleSerializer* x, uint8_t n
 	int index;
 	if(x == NULL || nodevalue == NULL) return NULL;
 	Value_s2po* val;
-	Value_s2po tmpval = {
-		.properties = NULL,
-		.number_in_edges = 0,
-	};
+	Value_s2po tmpval;
 	Term *newterm;
 	Term tmpkey = {
 		.type = nodetype,
@@ -198,7 +240,7 @@ static Value_s2po* TurtleSerializer_get_node_data(TurtleSerializer* x, uint8_t n
 		if(index < 0){
 			return NULL;
 		}
-		tmpval.index = index;
+		write_Value_s2po(&tmpval, index);
 		newterm = TermList_get(x->termlist, index);
 
 		err = ht_insert(&(x->s2po), newterm, &tmpval);
@@ -214,27 +256,6 @@ static Value_s2po* TurtleSerializer_get_node_data(TurtleSerializer* x, uint8_t n
 		}
 	}
 	return val;
-}
-
-static int write_term(Term* newterm, uint8_t nodetype, const char* nodevalue, const char* nodesuffix)
-{
-	newterm->type = nodetype;
-	newterm->value = malloc(strlen(nodevalue) + 1);
-	strcpy(newterm->value, nodevalue);
-	switch(nodetype){
-		case URI:
-		case BNODE:
-			newterm->suffix = NULL;
-			break;
-		default:
-			if(nodesuffix != NULL){
-				newterm->suffix = malloc(strlen(nodesuffix)+1);
-				strcpy(newterm->suffix, nodesuffix);
-			} else {
-				newterm->suffix = NULL;
-			}
-	}
-	return 0;
 }
 
 
@@ -290,16 +311,15 @@ static void fprintf_term_as_rdf(FILE *f, Term* x){
 }
 
 static void fprintf_subnode(FILE* f, TurtleSerializer* ser, Term* node, size_t n_inset);
-static int print_properties(FILE* f, PropertyList* properties, TurtleSerializer* serializer, const char* end);
 static bool serialize_base_node(Term* key, Value_s2po* val, SerializeData* data){
 	int err;
 	TurtleSerializer* serializer = data->serializer;
 	FILE* f = data->f;
 	if(key->type == URI){
-		if (val->properties != NULL) {
-			fprintf_term_as_rdf(f, key);
+		if(ht_is_empty(&val->properties)){
+			return true; //skip; not a subject in a triple
 		} else {
-			return true;
+			fprintf_term_as_rdf(f, key);
 		}
 	} else if (key->type == BNODE){
 		fprintf(stderr, "print bnode? %s\n", key->value);
@@ -318,7 +338,7 @@ static bool serialize_base_node(Term* key, Value_s2po* val, SerializeData* data)
 	} else {
 		return true; //skip not objects
 	}
-	err = print_properties(f, val->properties, serializer, ".");
+	err = print_properties(f, val, serializer, ".");
 	if(err != 0){
 		data->err = err;
 		return false;
@@ -327,31 +347,66 @@ static bool serialize_base_node(Term* key, Value_s2po* val, SerializeData* data)
 	return true;
 }
 
-static int print_properties(FILE*f, PropertyList* properties, TurtleSerializer* serializer, const char* end){
-	for(PropertyList* x=properties; x!= NULL; x=x->rest){
-		size_t pi = x->property_index;
-		size_t oi = x->object_index;
-		Term *prop = TermList_get(serializer->termlist, pi);
-		Term *obj = TermList_get(serializer->termlist, oi);
-		fprintf(f, "%s", serializer->space);
-		fprintf_iri(f, prop->value);
-		fprintf(f, "%s", serializer->space);
-		if(obj->type == BNODE){
-			fprintf_subnode(f, serializer, obj, 1);
-		} else {
-			fprintf_term_as_rdf(f, obj);
-		}
-		fprintf(f, "%s", serializer->space);
-		if(x->rest != NULL){
-			fprintf(f, ";");
-		} else if (end != NULL){
-			fprintf(f, "%s", end);
-		}
-		if(x->rest != NULL){
-			fprintf(f, "%s", serializer->nextline);
-		}
-	}
+typedef struct s_ContextPrintProperties {
+	FILE* f;
+	bool first_pred;
+	bool first_obj;
+	TurtleSerializer* serializer;
+} ContextPrintProperties;
+
+static bool iter_print_properties(size_t* pred_index, HashTable* obj_index_set, ContextPrintProperties*);
+static bool iter_print_objects(size_t* obj_index, void*, ContextPrintProperties*);
+static int print_properties(FILE*f, Value_s2po* data, TurtleSerializer* serializer, const char* end)
+{
+	ContextPrintProperties user = {
+		.f = f,
+		.first_pred = true,
+		.first_obj = true,
+		.serializer = serializer,
+	};
+	ht_iterate(&data->properties, &user, (ht_iterate_t) iter_print_properties);
+	fprintf(f, "%s", end);
 	return 0;
+}
+static bool iter_print_properties(size_t* pred_index, HashTable* obj_index_set, ContextPrintProperties* cntxt)
+{
+	FILE* f = cntxt->f;
+	TurtleSerializer *serializer = cntxt->serializer;
+	if(cntxt->first_pred){
+		cntxt->first_pred = false;
+	} else {
+		fprintf(f, ";%s", serializer->nextline);
+	}
+	Term *prop = TermList_get(serializer->termlist, *pred_index);
+	fprintf(f, "%s", serializer->space);
+	fprintf_iri(f, prop->value);
+	fprintf(f, "%s", serializer->space);
+
+	cntxt->first_obj = true;
+	ht_iterate(obj_index_set, cntxt, (ht_iterate_t) iter_print_objects);
+	fprintf(f, "%s", serializer->space);
+	return true;
+}
+static bool iter_print_objects(size_t* obj_index, void*, ContextPrintProperties* cntxt)
+{
+	FILE* f = cntxt->f;
+	TurtleSerializer *serializer = cntxt->serializer;
+	if(cntxt->first_obj){
+		cntxt->first_obj = false;
+	} else {
+		fprintf(f, ",%s", serializer->space);
+	}
+	Term *obj = TermList_get(serializer->termlist, *obj_index);
+	if(obj == NULL){
+		fprintf(stderr, "ERROR TurtleSerializer(iter_print_objects)\n");
+		return false;
+	}
+	if(obj->type == BNODE){
+		fprintf_subnode(f, serializer, obj, 1);
+	} else {
+		fprintf_term_as_rdf(f, obj);
+	}
+	return true;
 }
 
 static void fprintf_subnode(FILE* f, TurtleSerializer* ser, Term* node, size_t n_inset){
@@ -361,7 +416,7 @@ static void fprintf_subnode(FILE* f, TurtleSerializer* ser, Term* node, size_t n
 		fprintf_term_as_rdf(f, node);
 	} else {
 		fprintf(f, "[");
-		err = print_properties(f, val->properties, ser, "]");
+		err = print_properties(f, val, ser, "]");
 		//TODO ignore err?
 	}
 }
