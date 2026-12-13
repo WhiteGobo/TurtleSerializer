@@ -14,6 +14,14 @@ static int parse_args(int argc, char *argv[]);
 char* serialize_premise();
 static char* load_input_into_memory(const char* filepath);
 
+const char* prefixes[] = {
+	"ex", "http://example.org/",
+	"rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+	"xsd", "http://www.w3.org/2001/XMLSchema#",
+	"foaf", "http://xmlns.com/foaf/0.1/",
+	NULL, NULL,
+};
+
 int main(int argc, char *argv[]){
 	int err;
 	char* output;
@@ -41,7 +49,17 @@ char* serialize_premise(){
 		fprintf(stderr, "TurtleSerializer_new failed\n");
 		return NULL;
 	}
-	//int TurtleSerializer_set_prefix(TurtleSerializer*, const char* label, const char* iri);
+	for(size_t i=0; prefixes[i*2]!=NULL; i++){
+		fprintf(stderr, "add prefix: %s->%s\n",
+				prefixes[i*2], prefixes[i*2+1]);
+		err = TurtleSerializer_set_prefix(ser,
+				prefixes[i*2], prefixes[i*2+1]);
+		if(err != 0){
+			free_TurtleSerializer(ser);
+			fprintf(stderr, "Failed adding prefix\n");
+			return NULL;
+		}
+	}
 	char* input = load_input_into_memory(premisefile);
 	if (input == NULL){
 		return NULL;

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include <CIriHelper_TermMap.h>
+#include <CIriHelper_PrefixMap.h>
 #include <hashtable.h>
 
 #include "TurtleSerializer.h"
@@ -39,6 +40,7 @@ typedef struct s_TurtleSerializer {
 	//subject to property object pair (only indices)
 	HashTable s2po;
 	TermList* termlist;
+	PrefixMap* prefixes;
 	char* nextline;
 	char* inset;
 	char* space;
@@ -51,14 +53,19 @@ static Value_s2po* TurtleSerializer_get_node_data(TurtleSerializer* x, uint8_t n
 
 static size_t hash_term(Term*, size_t);
 static int compare_term(Term*, Term*, size_t);
-static void fprintf_typedliteral(FILE* f, const char* value, const char* suffix);
+static void fprintf_typedliteral(FILE*, const char* value, const char* suffix, PrefixMap*);
+static void fprintf_iri(FILE*, const char* iri, PrefixMap*);
+static void fprintf_term_as_rdf(FILE*, Term* x, PrefixMap*);
 
 static PropertyList* PropertyList_insert(PropertyList* oldlist, size_t pred_index, size_t obj_index);
 static int write_term(Term* x, uint8_t nodetype, const char* nodevalue, const char* nodesuffix);
 static int add_property(Value_s2po* subj_data, size_t pred_index, size_t obj_index);
 
 static int write_Value_s2po(Value_s2po*, size_t index);
-static int print_properties(FILE*f, Value_s2po* data, TurtleSerializer* serializer, const char* end);
+static int print_properties(FILE* f, Value_s2po* data, TurtleSerializer* serializer, size_t inset, const char* end);
+static bool serialize_base_node(Term*, Value_s2po*, SerializeData*);
+static int print_prefixes(FILE* f, TurtleSerializer* x);
+bool iter_print_prefixes(const char* label, const char* iri, void* user);
 
 
 TurtleSerializer* TurtleSerializer_new(){
@@ -68,11 +75,7 @@ TurtleSerializer* TurtleSerializer_new(){
 		return NULL;
 	}
 	ret->termlist = TermList_new_unsafe();
-	if(ret->termlist == NULL){
-		free(ret);
-		fprintf(stderr, "CRITICAL ERROR malloc failed\n");
-		return NULL;
-	}
+	ret->prefixes = PrefixMap_new_inverse();
 
 	ht_setup(&(ret->s2po), sizeof(Term), sizeof(Value_s2po), STARTSIZE);
 	ret->s2po.hash = (hash_t) hash_term;
@@ -81,15 +84,21 @@ TurtleSerializer* TurtleSerializer_new(){
 	ret->nextline = malloc(sizeof("\n") + 1);
 	ret->inset = malloc(sizeof("\t") + 1);
 	ret->space = malloc(sizeof(" ") + 1);
-	if(ret->nextline != NULL){
-		strcpy(ret->nextline, "\n");
+	if(
+			ret->termlist == NULL
+			|| ret->prefixes == NULL
+			|| ret->nextline == NULL
+			|| ret->inset == NULL
+			|| ret->space == NULL
+	)
+	{
+		free_TurtleSerializer(ret);
+		fprintf(stderr, "ERROR TurtleSerializer_new failed\n");
+		return NULL;
 	}
-	if(ret->inset != NULL){
-		strcpy(ret->inset, "\t");
-	}
-	if(ret->space != NULL){
-		strcpy(ret->space, " ");
-	}
+	strcpy(ret->inset, "\t");
+	strcpy(ret->space, " ");
+	strcpy(ret->nextline, "\n");
 	return ret;
 }
 
@@ -142,10 +151,12 @@ static int compare_term(Term* x, Term* y, size_t){
 
 
 
-int TurtleSerializer_set_prefix(TurtleSerializer*, const char* label, const char* iri)
+int TurtleSerializer_set_prefix(TurtleSerializer* x, const char* label, const char* iri)
 {
-	fprintf(stderr, "TurtleSerializer_add_prefix not implemented\n");
-	return 1;
+	int err;
+	if(x==NULL) return 1;
+	err = PrefixMap_set_prefix_a(x->prefixes, label, iri);
+	return err;
 }
 
 
@@ -259,13 +270,14 @@ static Value_s2po* TurtleSerializer_get_node_data(TurtleSerializer* x, uint8_t n
 }
 
 
-static bool serialize_base_node(Term*, Value_s2po*, SerializeData*);
 int TurtleSerializer_serialize_f(TurtleSerializer* x, FILE* f){
 	if(x == NULL) return 1;
 	SerializeData data = {
 		.serializer = x,
 		.f = f,
 	};
+	print_prefixes(f, x);
+	fprintf(f, "%s", x->nextline);
 	if(!ht_iterate(&x->s2po, &data, (ht_iterate_t) serialize_base_node)){
 		return 0;
 	} else {
@@ -273,12 +285,25 @@ int TurtleSerializer_serialize_f(TurtleSerializer* x, FILE* f){
 	}
 }
 
-
-static void fprintf_iri(FILE *f, const char* iri){
-	fprintf(f, "<%s>", iri);
+static int print_prefixes(FILE* f, TurtleSerializer* x){
+	bool stopped;
+	stopped = PrefixMap_iterate(x->prefixes, iter_print_prefixes, f);
+	return 0;
+}
+bool iter_print_prefixes(const char* label, const char* iri, void* user){
+	FILE* f = (FILE*) user;
+	fprintf(f, "@prefix %s: <%s> .\n", label, iri);
+	return true;
 }
 
-static void fprintf_typedliteral(FILE* f, const char* value, const char* suffix)
+
+static void fprintf_iri(FILE *f, const char* iri, PrefixMap* m){
+	if(0 != PrefixMap_print_compressed(m, f, iri)){
+		fprintf(f, "<%s>", iri);
+	}
+}
+
+static void fprintf_typedliteral(FILE* f, const char* value, const char* suffix, PrefixMap* m)
 {
 	if(suffix == NULL){
 		fprintf(f, "\"%s\"", value);
@@ -287,19 +312,19 @@ static void fprintf_typedliteral(FILE* f, const char* value, const char* suffix)
 	//if (0 == strcmp("http://www.w3.org/2001/XMLSchema#integer")){
 	//}
 	fprintf(f, "\"%s\"^^", value);
-	fprintf_iri(f, suffix);
+	fprintf_iri(f, suffix, m);
 }
 
-static void fprintf_term_as_rdf(FILE *f, Term* x){
+static void fprintf_term_as_rdf(FILE *f, Term* x, PrefixMap* m){
 	switch(x->type){
 		case URI:
-			fprintf_iri(f, x->value);
+			fprintf_iri(f, x->value, m);
 			return;
 		case BNODE:
 			fprintf(f, "_:%s", x->value);
 			return;
 		case TYPEDLITERAL:
-			fprintf_typedliteral(f, x->value, x->suffix);
+			fprintf_typedliteral(f, x->value, x->suffix, m);
 			return;
 		case LANGLITERAL:
 			fprintf(f, "\"%s\"@", x->value);
@@ -319,26 +344,23 @@ static bool serialize_base_node(Term* key, Value_s2po* val, SerializeData* data)
 		if(ht_is_empty(&val->properties)){
 			return true; //skip; not a subject in a triple
 		} else {
-			fprintf_term_as_rdf(f, key);
+			fprintf_term_as_rdf(f, key, serializer->prefixes);
 		}
 	} else if (key->type == BNODE){
-		fprintf(stderr, "print bnode? %s\n", key->value);
-		fprintf(stderr, "number in edges %d\n", val->number_in_edges);
 		switch(val->number_in_edges){
 			case 0:
 				fprintf(f, "[]");
 				break;
 			case 1:
-				fprintf(stderr, "Skip print as subnode\n");
 				return true; //Print as subnode instead
 			default:
-				fprintf_term_as_rdf(f, key);
+				fprintf_term_as_rdf(f, key, serializer->prefixes);
 
 		}
 	} else {
 		return true; //skip not objects
 	}
-	err = print_properties(f, val, serializer, ".");
+	err = print_properties(f, val, serializer, 1, ".");
 	if(err != 0){
 		data->err = err;
 		return false;
@@ -352,34 +374,41 @@ typedef struct s_ContextPrintProperties {
 	bool first_pred;
 	bool first_obj;
 	TurtleSerializer* serializer;
+	size_t inset;
 } ContextPrintProperties;
 
 static bool iter_print_properties(size_t* pred_index, HashTable* obj_index_set, ContextPrintProperties*);
 static bool iter_print_objects(size_t* obj_index, void*, ContextPrintProperties*);
-static int print_properties(FILE*f, Value_s2po* data, TurtleSerializer* serializer, const char* end)
+static int print_properties(FILE* f, Value_s2po* data, TurtleSerializer* serializer, size_t inset, const char* end)
 {
 	ContextPrintProperties user = {
 		.f = f,
 		.first_pred = true,
 		.first_obj = true,
 		.serializer = serializer,
+		.inset = inset,
 	};
 	ht_iterate(&data->properties, &user, (ht_iterate_t) iter_print_properties);
 	fprintf(f, "%s", end);
 	return 0;
 }
+
 static bool iter_print_properties(size_t* pred_index, HashTable* obj_index_set, ContextPrintProperties* cntxt)
 {
 	FILE* f = cntxt->f;
 	TurtleSerializer *serializer = cntxt->serializer;
+	size_t inset = cntxt->inset;
 	if(cntxt->first_pred){
 		cntxt->first_pred = false;
 	} else {
 		fprintf(f, ";%s", serializer->nextline);
+		for(size_t i=0; i<inset; i++){
+			fprintf(f, "%s", serializer->inset);
+		}
 	}
 	Term *prop = TermList_get(serializer->termlist, *pred_index);
 	fprintf(f, "%s", serializer->space);
-	fprintf_iri(f, prop->value);
+	fprintf_iri(f, prop->value, serializer->prefixes);
 	fprintf(f, "%s", serializer->space);
 
 	cntxt->first_obj = true;
@@ -391,6 +420,7 @@ static bool iter_print_objects(size_t* obj_index, void*, ContextPrintProperties*
 {
 	FILE* f = cntxt->f;
 	TurtleSerializer *serializer = cntxt->serializer;
+	size_t inset = cntxt->inset;
 	if(cntxt->first_obj){
 		cntxt->first_obj = false;
 	} else {
@@ -402,9 +432,9 @@ static bool iter_print_objects(size_t* obj_index, void*, ContextPrintProperties*
 		return false;
 	}
 	if(obj->type == BNODE){
-		fprintf_subnode(f, serializer, obj, 1);
+		fprintf_subnode(f, serializer, obj, inset+1);
 	} else {
-		fprintf_term_as_rdf(f, obj);
+		fprintf_term_as_rdf(f, obj, serializer->prefixes);
 	}
 	return true;
 }
@@ -413,10 +443,10 @@ static void fprintf_subnode(FILE* f, TurtleSerializer* ser, Term* node, size_t n
 	int err;
 	Value_s2po* val = TurtleSerializer_get_node_data(ser, node->type, node->value, node->suffix);
 	if(val->number_in_edges > 1){
-		fprintf_term_as_rdf(f, node);
+		fprintf_term_as_rdf(f, node, ser->prefixes);
 	} else {
 		fprintf(f, "[");
-		err = print_properties(f, val, ser, "]");
+		err = print_properties(f, val, ser, n_inset, "]");
 		//TODO ignore err?
 	}
 }
@@ -445,5 +475,6 @@ void free_TurtleSerializer(TurtleSerializer* x){
 	free(x->inset);
 	free(x->space);
 	free_TermList(x->termlist);
+	free_PrefixMap(x->prefixes);
 	free(x);
 }
