@@ -19,20 +19,28 @@ int main(int argc, char *argv[]){
 
 
 static bool test00(){
+	bool ret;
 	int err;
 	TurtleSerializer* ser = TurtleSerializer_new();
 	char* tmp;
 	if(ser == NULL) return false;
 	err = TurtleSerializer_add("http://example.com/a", URI,
 			"http:example.com/p",
-			"testing forced replacement\n", NULL,
+			"testing forced replacement test\n", NULL,
 			TYPEDLITERAL,
 			NULL, BNODE, ser);
 	tmp = TurtleSerializer_serialize(ser);
 	free_TurtleSerializer(ser);
-	fprintf(stderr, "testfail %s", tmp);
+
+	fprintf(stderr, "after serializing %s", tmp);
+	if (strstr(tmp, "test\n")){
+		ret = false;
+		fprintf(stderr, "found \\n as character in output\n");
+	} else {
+		ret = true;
+	}
 	free(tmp);
-	return false;
+	return ret;
 }
 
 static struct option parse_options[] = {
