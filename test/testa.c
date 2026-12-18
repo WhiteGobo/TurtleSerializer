@@ -14,6 +14,15 @@ static int parse_args(int argc, char *argv[]);
 char* serialize_premise();
 static char* load_input_into_memory(const char* filepath);
 
+static bool is_output_valid(const char* output);
+static int8_t print_triple(
+                const char* subject, uint8_t subject_type,
+                const char* predicate,
+                const char* object, const char* object_suffix,
+                uint8_t object_type,
+                const char* graphid, uint8_t graph_type,
+                void* user);
+
 const char* prefixes[] = {
 	"ex", "http://example.org/",
 	"rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
@@ -35,10 +44,21 @@ int main(int argc, char *argv[]){
 		exit(EXIT_FAILURE);
 	}
 	fprintf(stderr, "output was:\n%s\n", output);
+	if(!is_output_valid(output)){
+		fprintf(stderr, "output not valid\n");
+		free(output);
+		exit(EXIT_FAILURE);
+	}
 	free(output);
 	exit(EXIT_SUCCESS);
 }
 
+static bool is_output_valid(const char* output){
+	int err;
+	TTLConfig* config = NULL;
+	err = parse_ttl(output, print_triple, NULL, config);
+	return err == 0;
+}
 
 char* serialize_premise(){
 	int err;
@@ -135,4 +155,16 @@ static char* load_input_into_memory(const char* filepath){
 	ret[fsize] = 0;
 	fclose(f);
 	return ret;
+}
+
+static int8_t print_triple(
+                const char* subject, uint8_t subject_type,
+                const char* predicate,
+                const char* object, const char* object_suffix,
+                uint8_t object_type,
+                const char* graphid, uint8_t graph_type,
+                void* user)
+{
+	fprintf(stderr, "%s %s %s .\n", subject, predicate, object);
+	return 0;
 }

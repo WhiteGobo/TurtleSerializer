@@ -4,6 +4,7 @@
 
 #include <CIriHelper_TermMap.h>
 #include <CIriHelper_PrefixMap.h>
+#include <CIriHelper_N3.h>
 #include <hashtable.h>
 
 #include "TurtleSerializer.h"
@@ -54,6 +55,7 @@ static Value_s2po* TurtleSerializer_get_node_data(TurtleSerializer* x, uint8_t n
 static size_t hash_term(Term*, size_t);
 static int compare_term(Term*, Term*, size_t);
 static void fprintf_typedliteral(FILE*, const char* value, const char* suffix, PrefixMap*);
+static void fprintf_langliteral(FILE* f, const char* value, const char* suffix);
 static void fprintf_iri(FILE*, const char* iri, PrefixMap*);
 static void fprintf_term_as_rdf(FILE*, Term* x, PrefixMap*);
 
@@ -303,16 +305,27 @@ static void fprintf_iri(FILE *f, const char* iri, PrefixMap* m){
 	}
 }
 
+static void fprintf_langliteral(FILE* f, const char* value, const char* suffix)
+{
+	fprintf(f, "\"");
+	fprintf_as_n3(f, value, strlen(value));
+	fprintf(f, "\"@");
+	if(suffix != NULL){
+		fprintf(f, "%s", suffix);
+	}
+}
+
 static void fprintf_typedliteral(FILE* f, const char* value, const char* suffix, PrefixMap* m)
 {
-	if(suffix == NULL){
-		fprintf(f, "\"%s\"", value);
-		return;
+	fprintf(f, "\"");
+	fprintf_as_n3(f, value, strlen(value));
+	fprintf(f, "\"");
+	if(suffix != NULL){
+		fprintf(f, "^^", value);
+		fprintf_iri(f, suffix, m);
 	}
 	//if (0 == strcmp("http://www.w3.org/2001/XMLSchema#integer")){
 	//}
-	fprintf(f, "\"%s\"^^", value);
-	fprintf_iri(f, suffix, m);
 }
 
 static void fprintf_term_as_rdf(FILE *f, Term* x, PrefixMap* m){
@@ -327,10 +340,7 @@ static void fprintf_term_as_rdf(FILE *f, Term* x, PrefixMap* m){
 			fprintf_typedliteral(f, x->value, x->suffix, m);
 			return;
 		case LANGLITERAL:
-			fprintf(f, "\"%s\"@", x->value);
-			if(x->suffix != NULL){
-				fprintf(f, "%s", x->suffix);
-			}
+			fprintf_langliteral(f, x->value, x->suffix);
 			return;
 	}
 }
